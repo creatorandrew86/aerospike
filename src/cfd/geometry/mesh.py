@@ -39,17 +39,22 @@ def _solve_u_over_sinh_u(target_ratio):
 
 
 # Solve BL Cells and Progression Ratio along thickness
-def bl_cells_and_progression(length, first_cell):
-    r_max = 1.15
+def bl_cells_and_progression(length, first_cell, cells=None):
+    r_max = 1.25
     target = length / first_cell
-    if target <= 3.0:
-        return 3, 1.0
-    n = max(3, floor(log(1.0 + target * (r_max - 1.0)) / log(r_max)) + 1)
-    while (r_max ** n - 1.0) / (r_max - 1.0) <= target:
-        n += 1
+    if cells is None:
+        if target <= 3.0:
+            return 3, 1.0
+        n = max(3, floor(log(1.0 + target * (r_max - 1.0)) / log(r_max)) + 1)
+        while (r_max ** n - 1.0) / (r_max - 1.0) <= target:
+            n += 1
+    else:
+        n = max(3, int(cells))
     if target <= n:
         return n, 1.0
     lo, hi = 1.0, r_max
+    if cells is not None and (hi ** n - 1.0) / (hi - 1.0) < target:
+        return n, hi
     for _ in range(60):
         mid = 0.5 * (lo + hi)
         if mid == lo or mid == hi:
@@ -59,6 +64,25 @@ def bl_cells_and_progression(length, first_cell):
         else:
             hi = mid
     return n, lo
+
+
+def bl_end_first_cell(u_arc, thicknesses, req_first_cells, start_first_cell):
+    # ponytail: single spike block with 2 progressions; split Surface 101 into 2+ blocks only if extreme high-eps tip AR hurts solver convergence.
+    if len(u_arc) < 2:
+        return start_first_cell
+    t0, t1 = thicknesses[0], thicknesses[-1]
+    t_sum = t0 + t1
+    if t_sum <= 0:
+        return start_first_cell
+    dy1_end = req_first_cells[-1]
+    for u, t, dy1_req in zip(u_arc[1:], thicknesses[1:], req_first_cells[1:]):
+        if u <= 1e-9:
+            continue
+        b = (t - ((1.0 - u) * t0 + u * t1)) / t_sum
+        a0, a1 = (1.0 - u) + b, u + b
+        if a1 > 1e-12:
+            dy1_end = min(dy1_end, (dy1_req - a0 * start_first_cell) / a1)
+    return max(min(start_first_cell, req_first_cells[-1]), dy1_end)
 
 
 # 1D Transfinite Beta meshing with given start and end point mesh size, and max progression ratio

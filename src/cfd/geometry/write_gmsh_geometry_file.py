@@ -1,5 +1,6 @@
 """Write physical aerospike geometry as Gmsh ``.geo`` source."""
 
+from bisect import bisect_right
 from math import hypot, isfinite
 
 from cfd.geometry import mesh
@@ -25,6 +26,42 @@ def _id_list(entity_id, point_ids):
     indent = " " * (len(f"BSpline({entity_id}) = {{"))
     body = (",\n" + indent).join(", ".join(map(str, chunk)) for chunk in chunks)
     return f"BSpline({entity_id}) = {{{body}}};"
+
+
+def _spike_end_first_cell(spike, boundary_layer, throat_index, x_ref, dy1_ref, delta_y1):
+    if not dy1_ref or len(dy1_ref) != len(x_ref):
+        return delta_y1
+    ref_x = [float(spike[throat_index][0])]
+    ref_dy1 = [float(delta_y1)]
+    for xv, dy1v in zip(x_ref, dy1_ref):
+        if xv is None or dy1v is None:
+            return delta_y1
+        x_coord, dy1_val = float(xv), float(dy1v)
+        if not isfinite(x_coord) or not isfinite(dy1_val) or dy1_val <= 0:
+            return delta_y1
+        if x_coord > ref_x[-1]:
+            ref_x.append(x_coord)
+            ref_dy1.append(dy1_val)
+    open_spike = spike[throat_index:]
+    open_bl = boundary_layer[throat_index:]
+    arc = [0.0]
+    for p0, p1 in zip(open_spike, open_spike[1:]):
+        arc.append(arc[-1] + hypot(p1[0] - p0[0], p1[1] - p0[1]))
+    if arc[-1] <= 0:
+        return delta_y1
+    u_arc = [s / arc[-1] for s in arc]
+    t_loc = [hypot(ob[0] - sb[0], ob[1] - sb[1]) for sb, ob in zip(open_spike, open_bl)]
+    req_first_cells = []
+    for x_pt, _ in open_spike:
+        if x_pt <= ref_x[0]:
+            req_first_cells.append(ref_dy1[0])
+        elif x_pt >= ref_x[-1]:
+            req_first_cells.append(ref_dy1[-1])
+        else:
+            idx = bisect_right(ref_x, x_pt) - 1
+            x0, x1 = ref_x[idx], ref_x[idx + 1]
+            req_first_cells.append(ref_dy1[idx] + ((x_pt - x0) / (x1 - x0)) * (ref_dy1[idx + 1] - ref_dy1[idx]))
+    return mesh.bl_end_first_cell(u_arc, t_loc, req_first_cells, delta_y1)
 
 
 def generate_geometry_file(case):
@@ -131,9 +168,22 @@ def generate_geometry_file(case):
         "1, 101", geometry.lengths["spike"], spike_bl_start_cell_size, spike_bl_cell_number
     )
 
-    bl_thickness = hypot(boundary_layer[0][0] - spike[0][0], boundary_layer[0][1] - spike[0][1])
-    bl_cell_number, bl_progression = mesh.bl_cells_and_progression(bl_thickness, delta_y1)
-    boundary_layer_curves = "102, 104, 202, 203, 103" if throat_index > 0 else "102, 202, 203, 103"
+    t_start = hypot(boundary_layer[throat_index][0] - spike[throat_index][0], boundary_layer[throat_index][1] - spike[throat_index][1])
+    t_end = hypot(boundary_layer[-1][0] - spike[-1][0], boundary_layer[-1][1] - spike[-1][1])
+    delta_y1_end = _spike_end_first_cell(
+        spike,
+        boundary_layer,
+        throat_index,
+        [-float(x) for x in case["results"].get("x") or []],
+        case["results"].get("bl_first_cell_x"),
+        delta_y1,
+    )
+    n_start, _ = mesh.bl_cells_and_progression(t_start, delta_y1)
+    n_end, _ = mesh.bl_cells_and_progression(t_end, delta_y1_end)
+    bl_cell_number = max(n_start, n_end)
+    _, bl_start_progression = mesh.bl_cells_and_progression(t_start, delta_y1, cells=bl_cell_number)
+    _, bl_end_progression = mesh.bl_cells_and_progression(t_end, delta_y1_end, cells=bl_cell_number)
+    start_bl_curves = "102, 104, 202, 203" if throat_index > 0 else "102, 202, 203"
 
     if not truncated:
         rp = WAKE_RIGHT_PROGRESSION
@@ -354,7 +404,8 @@ def generate_geometry_file(case):
         "// Boundary Layer",
         *thruster_bl_mesh,
         spike_bl_curve,
-        mesh.transfinite(boundary_layer_curves, bl_cell_number, "Progression", bl_progression),
+        mesh.transfinite(start_bl_curves, bl_cell_number, "Progression", bl_start_progression),
+        mesh.transfinite("103", bl_cell_number, "Progression", bl_end_progression),
         *wake_mesh,
         "",
         "// Inlet & Nozzle",

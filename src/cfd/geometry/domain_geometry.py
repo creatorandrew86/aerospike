@@ -2,7 +2,7 @@
 
 from bisect import bisect_right
 from dataclasses import dataclass
-from math import atan2, cos, hypot, isfinite, log, sin, sqrt
+from math import atan2, cos, hypot, isfinite, log, radians, sin, sqrt
 
 from cfd.geometry import mesh
 from cfd.geometry.cd_thruster import cd_nozzle_contour
@@ -287,12 +287,13 @@ def build_geometry(case):
     throat_length = float(results["throat_length"])
     sonic_throat_length = throat_length / throat_eps if thruster_type == "cd" else throat_length
     max_bl_thickness = 0.15 * sonic_throat_length
-    predicted_bl = results.get("bl_thickness")
-    boundary_layer_thickness = (
-        min(3.0 * float(predicted_bl), max_bl_thickness)
-        if predicted_bl is not None and isfinite(float(predicted_bl)) and float(predicted_bl) > 0
-        else max_bl_thickness
-    )
+    if thruster_type == "cd":
+        fillet_cap = (
+            0.35 * (float(contraction_ratio) - 1.0) * 0.5 * sonic_throat_length
+            / (1.0 - cos(radians(float(convergent_nozzle_angle))))
+        )
+        max_bl_thickness = min(max_bl_thickness, fillet_cap)
+    boundary_layer_thickness = max_bl_thickness
     cowl = secondary_boundary_layer = None
     original_surface_count = len(surface)
     throat_index = 0

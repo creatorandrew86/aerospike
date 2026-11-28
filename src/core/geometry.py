@@ -3,6 +3,8 @@ import math
 import warnings
 from core import cea
 
+BL_YPLUS_TARGET = 0.7
+
 
 def _mach_angle(mach: float) -> float:
     mach = max(mach, 1)
@@ -50,6 +52,7 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
         "bl_thickness": None,
         "bl_first_cell": None,
         "bl_thickness_x": None,
+        "bl_first_cell_x": None,
         "ideal_expansion_pressure": None,
         "x": [None] * N,
         "R_x": [None] * N,
@@ -205,7 +208,7 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
 
     if sizing and bl_thickness is not None and results["x"]:
         try:
-            _, _, _, results["bl_thickness_x"] = _boundary_layer_properties(
+            _, _, _, results["bl_thickness_x"], results["bl_first_cell_x"] = _boundary_layer_properties(
                 throat_length, inputs, spike=(results["x"], results["R_x"], mach_x)
             )
         except (ValueError, ZeroDivisionError, RuntimeError) as exc:
@@ -215,6 +218,7 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
                 stacklevel=2,
             )
             results["bl_thickness_x"] = None
+            results["bl_first_cell_x"] = None
 
     return results, cfd_setup, errors
 
@@ -223,7 +227,7 @@ def _boundary_layer_properties(
     throat_gap: float,
     inputs: dict,
     spike: tuple[list[float], list[float], list[float]] | None = None,
-) -> tuple[float, float, float] | tuple[float, float, float, list[float]]:
+) -> tuple[float, float, float] | tuple[float, float, float, list[float], list[float]]:
     """Compute sonic-throat Cd, BL thickness, y+=1 first cell height, and optional spike BL march.
 
     Uses Stratford (1964) turbulent Cd (Rc/dh=1), Crocco-Busemann 1/7-law delta/delta*,
@@ -257,7 +261,7 @@ def _boundary_layer_properties(
     cd = min(1.0, max(cd, 0.1))
     bl_thickness = min(delta_over_delta_star * 0.5 * (1.0 - cd) * sonic_gap, 0.5 * sonic_gap)
     u_tau = v_t * math.sqrt(0.5 * cf)
-    delta_y1 = mu_t / (rho_t * u_tau)
+    delta_y1 = BL_YPLUS_TARGET * mu_t / (rho_t * u_tau)
 
     if spike is None:
         return float(cd), float(bl_thickness), float(delta_y1)
@@ -281,6 +285,7 @@ def _boundary_layer_properties(
     prev_edge_velocity = v_t * entry_mach * math.sqrt(prev_temp_ratio)
     prev_mach = entry_mach
     spike_bl_thicknesses = [float(bl_thickness)]
+    spike_first_cells = [float(delta_y1)]
 
     # March momentum thickness along each spike segment using midpoint isentropic edge properties.
     for i in range(1, len(spike_x)):
@@ -304,6 +309,11 @@ def _boundary_layer_properties(
             if is_turbulent
             else 0.2205 * (eckert_temp_ratio ** -0.3) * (momentum_reynolds ** -1.0)
         )
+        wall_factor = 1.0 + mid_recovery_heating
+        rho_w = mid_edge_density / wall_factor
+        mu_w = mid_edge_viscosity * (wall_factor ** 0.7)
+        tau_w = half_skin_friction * mid_edge_density * (mid_edge_velocity ** 2)
+        spike_first_cells.append(float(BL_YPLUS_TARGET * mu_w / math.sqrt(max(rho_w * tau_w, 1e-30))))
         mid_shape_factor = incompressible_shape_factor + shape_factor_mach_slope * mid_recovery_heating
         acceleration_exponent = max(
             -20.0,
@@ -330,7 +340,7 @@ def _boundary_layer_properties(
         prev_edge_velocity = curr_edge_velocity
         prev_mach = curr_mach
 
-    return float(cd), float(bl_thickness), float(delta_y1), spike_bl_thicknesses
+    return float(cd), float(bl_thickness), float(delta_y1), spike_bl_thicknesses, spike_first_cells
 
 
 def _iterate_bl(gap_from_cd: Callable[[float], float], inputs: dict) -> tuple[float, float | None, float | None]:
