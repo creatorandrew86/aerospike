@@ -8,7 +8,9 @@ from cfd.geometry.conv_thruster import corner_fillet
 CONVERGENT_NOZZLE_ANGLE = 45
 CONVERGENT_RADIUS_RATIO = 1.5
 DIVERGENT_RADIUS_RATIO = 0.4
-NOZZLE_POINT_COUNT = 22
+CONVERGENT_ARC_SEGMENTS = 16
+DIVERGENT_ARC_SEGMENTS = 12
+NOZZLE_POINT_COUNT = 1 + 4 + (CONVERGENT_ARC_SEGMENTS + 1) + DIVERGENT_ARC_SEGMENTS + 9
 FILLET_RADIUS_RATIO = 0.04
 
 
@@ -23,7 +25,7 @@ def _build_profile(
     convergent_nozzle_angle=CONVERGENT_NOZZLE_ANGLE,
     throat_y_slope=0.0,
 ):
-    """Build the 22-point symmetric CD nozzle half-profile ending at the exit lip."""
+    """Build the symmetric CD nozzle half-profile ending at the exit lip."""
     values = (
         throat_length, contraction_ratio, expansion_ratio, bell_angle,
         convergent_radius_ratio, divergent_radius_ratio,
@@ -85,10 +87,10 @@ def _build_profile(
     start_angle = -radians(90) - convergent_angle
     convergent_arc = [
         (
-            convergent_center[0] + convergent_radius * cos(start_angle + convergent_angle * step / 4),
-            convergent_center[1] + convergent_radius * sin(start_angle + convergent_angle * step / 4),
+            convergent_center[0] + convergent_radius * cos(start_angle + convergent_angle * step / CONVERGENT_ARC_SEGMENTS),
+            convergent_center[1] + convergent_radius * sin(start_angle + convergent_angle * step / CONVERGENT_ARC_SEGMENTS),
         )
-        for step in range(5)
+        for step in range(CONVERGENT_ARC_SEGMENTS + 1)
     ]
     if convergent_arc[0][1] >= chamber_radius:
         raise ValueError("The convergent throat fillet does not fit the contraction ratio.")
@@ -113,10 +115,10 @@ def _build_profile(
     divergent_center = throat_x, throat_radius + divergent_radius
     divergent_arc = [
         (
-            divergent_center[0] + divergent_radius * cos(-radians(90) + bell_angle * step / 3),
-            divergent_center[1] + divergent_radius * sin(-radians(90) + bell_angle * step / 3),
+            divergent_center[0] + divergent_radius * cos(-radians(90) + bell_angle * step / DIVERGENT_ARC_SEGMENTS),
+            divergent_center[1] + divergent_radius * sin(-radians(90) + bell_angle * step / DIVERGENT_ARC_SEGMENTS),
         )
-        for step in range(1, 4)
+        for step in range(1, DIVERGENT_ARC_SEGMENTS + 1)
     ]
     bell_start = divergent_arc[-1]
     control = bell_start[0] / 2, exit_radius

@@ -4,6 +4,8 @@ import warnings
 from core import cea
 
 BL_YPLUS_TARGET = 0.7
+_CD_THROAT_R_EFF = 0.95
+_CONV_THROAT_R_EFF = 0.75
 
 
 def _mach_angle(mach: float) -> float:
@@ -20,11 +22,7 @@ def _toroidal_throat_gap(radius: float, throat_area: float, expansion_angle: flo
 
 
 def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
-    """Generate aerospike contour coordinates, sizing parameters, and CFD inlet setup.
-
-    ponytail: Angelino straight-Mach-line approximation for toroidal; replace with
-    axisymmetric MoC only if sub-1% tip accuracy is needed.
-    """
+    """Generate aerospike contour coordinates, sizing parameters, and CFD inlet setup."""
     errors = []
 
     truncate_percent = inputs["truncate_percent"] / 100
@@ -48,6 +46,7 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
         "length": None,
         "width": None,
         "throat_length": None,
+        "expansion_angle": None,
         "entry_pm_angle": None,
         "bl_thickness": None,
         "bl_first_cell": None,
@@ -150,7 +149,7 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
             flow_angle = exit_pm_angle - pm_from_mach(mach)
             mach_angle = _mach_angle(mach)
             beta = (math.pi / 2) - mach_angle - flow_angle
-            eps = inputs["eps"] if i == N - 1 else cea.eps_from_mach(inputs, mach)
+            eps = inputs["effective_throat_eps"] if i == 0 else inputs["eps"] if i == N - 1 else cea.eps_from_mach(inputs, mach)
 
             if aerospike_type == "toroidal":
                 C = (mach * eps) / inputs["eps"]
@@ -189,6 +188,7 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
             results["length"] = length
 
     results["throat_length"] = throat_length
+    results["expansion_angle"] = expansion_angle
     results["bl_thickness"] = bl_thickness
     results["bl_first_cell"] = bl_first_cell
     results["nozzle_size"] = max(results["R_x"])
@@ -223,6 +223,17 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
     return results, cfd_setup, errors
 
 
+def _inviscid_throat_cd(throat_gamma: float, effective_curvature_ratio: float) -> float:
+    """Compute 2D planar transonic discharge coefficient via Kliegel & Levine (1969)."""
+    shifted_curvature = max(effective_curvature_ratio, 0.0) + 1.0
+    gamma_plus_one = throat_gamma + 1.0
+    return (
+        1.0
+        - gamma_plus_one / (90.0 * shifted_curvature**2)
+        - 2.0 * gamma_plus_one * (6.0 - throat_gamma) / (945.0 * shifted_curvature**3)
+    )
+
+
 def _boundary_layer_properties(
     throat_gap: float,
     inputs: dict,
@@ -244,12 +255,12 @@ def _boundary_layer_properties(
     re_t = max((rho_t * v_t * d_h) / mu_t, 1e-6)
 
     if re_t >= 1e5:
-        cd = 1.0 - 0.0525 * (re_t ** -0.2)
+        cd_visc = 1.0 - 0.0525 * (re_t ** -0.2)
         delta_over_delta_star = 1.0 / (0.125 + 0.175 * (pr ** (1.0 / 3.0)) * max(0.0, t0 / t_t - 1.0))
         cf = 0.058 * (re_t ** -0.2)
     else:
         re_cd = max(re_t, 1.0)
-        cd = (
+        cd_visc = (
             1.0
             - ((gamma + 1.0) / 2.0) ** 0.75 * (3.266 - 2.128 / (gamma + 1.0)) * (re_cd ** -0.5)
             + 0.9428 * (gamma - 1.0) * (gamma + 2.0) / math.sqrt(gamma + 1.0) / re_cd
@@ -258,10 +269,20 @@ def _boundary_layer_properties(
         cf = 0.664 * (re_t ** -0.5)
 
     # Derive throat BL thickness and y+=1 first cell height from bounded Cd and wall shear.
-    cd = min(1.0, max(cd, 0.1))
-    bl_thickness = min(delta_over_delta_star * 0.5 * (1.0 - cd) * sonic_gap, 0.5 * sonic_gap)
+    cd_visc = min(1.0, max(cd_visc, 0.1))
+    bl_thickness = min(delta_over_delta_star * 0.5 * (1.0 - cd_visc) * sonic_gap, 0.5 * sonic_gap)
     u_tau = v_t * math.sqrt(0.5 * cf)
     delta_y1 = BL_YPLUS_TARGET * mu_t / (rho_t * u_tau)
+    default_curvature_ratio = (
+        _CD_THROAT_R_EFF if float(inputs.get("effective_throat_eps") or 1.0) > 1.0 else _CONV_THROAT_R_EFF
+    )
+    effective_curvature_ratio = (
+        default_curvature_ratio
+        if inputs.get("throat_curvature_ratio") is None
+        else float(inputs["throat_curvature_ratio"])
+    )
+    cd_2d = _inviscid_throat_cd(gamma, effective_curvature_ratio)
+    cd = min(1.0, max(cd_visc * cd_2d, 0.1))
 
     if spike is None:
         return float(cd), float(bl_thickness), float(delta_y1)

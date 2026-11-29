@@ -67,7 +67,6 @@ def bl_cells_and_progression(length, first_cell, cells=None):
 
 
 def bl_end_first_cell(u_arc, thicknesses, req_first_cells, start_first_cell):
-    # ponytail: single spike block with 2 progressions; split Surface 101 into 2+ blocks only if extreme high-eps tip AR hurts solver convergence.
     if len(u_arc) < 2:
         return start_first_cell
     t0, t1 = thicknesses[0], thicknesses[-1]

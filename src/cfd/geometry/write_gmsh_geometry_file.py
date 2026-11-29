@@ -10,7 +10,7 @@ from cfd.geometry.domain_geometry import build_geometry
 MAIN_BOUNDARY_LAYER_START = 1001
 SECONDARY_BOUNDARY_LAYER_START = 4001
 COWL_START = 3001
-WAKE_RIGHT_PROGRESSION = 1.04  # ponytail: fixed progression across wake right edge; upgrade to adaptive if needed
+WAKE_RIGHT_PROGRESSION = 1.04
 
 
 def _point(point_id, coordinates):

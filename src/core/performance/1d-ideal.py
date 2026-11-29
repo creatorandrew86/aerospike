@@ -20,7 +20,7 @@ def throat_area(inputs: dict, results: dict) -> float:
 
 
 def ideal_eps(inputs: dict, ambient_pressure: float) -> float:
-    c = cea._cea_object(inputs)
+    c = cea._cea_object(inputs["oxidizer"], inputs["fuel"])
     pc = inputs["Pc"]
     pa_eff = max(ambient_pressure, 1.0)
     pc_ov_pe = max(min(pc / pa_eff, 1e7), 1.0001)
@@ -28,7 +28,7 @@ def ideal_eps(inputs: dict, ambient_pressure: float) -> float:
 
 
 def thrust(inputs: dict, results: dict, ambient_pressure: float) -> tuple[float, float, float, dict]:
-    c = cea._cea_object(inputs)
+    c = cea._cea_object(inputs["oxidizer"], inputs["fuel"])
     eps = ideal_eps(inputs, ambient_pressure)
     m_exit = c.get_MachNumber(Pc=inputs["Pc"], MR=inputs["MR"], eps=eps)
     v_exit = c.get_SonicVelocities(Pc=inputs["Pc"], MR=inputs["MR"], eps=eps)[2] * m_exit

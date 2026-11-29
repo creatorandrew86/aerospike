@@ -54,7 +54,11 @@ def _left_normal(a, b):
 
 def _throat_geometry(results, surface, scale):
     throat_length = float(results["throat_length"])
-    throat_direction = _left_normal(surface[0], surface[1])
+    expansion_angle = results.get("expansion_angle")
+    if expansion_angle is not None and isfinite(float(expansion_angle)):
+        throat_direction = sin(float(expansion_angle)), cos(float(expansion_angle))
+    else:
+        throat_direction = _left_normal(surface[0], surface[1])
     flow_direction = throat_direction[1], -throat_direction[0]
     cowl_lip = (0.0, scale)
     spike_entry = (
@@ -287,9 +291,10 @@ def build_geometry(case):
     throat_length = float(results["throat_length"])
     sonic_throat_length = throat_length / throat_eps if thruster_type == "cd" else throat_length
     max_bl_thickness = 0.15 * sonic_throat_length
-    if thruster_type == "cd":
+    if thruster_type in ("cd", "conv"):
+        half_scale = 0.5 if thruster_type == "cd" else 1.0
         fillet_cap = (
-            0.35 * (float(contraction_ratio) - 1.0) * 0.5 * sonic_throat_length
+            0.35 * (float(contraction_ratio) - 1.0) * half_scale * sonic_throat_length
             / (1.0 - cos(radians(float(convergent_nozzle_angle))))
         )
         max_bl_thickness = min(max_bl_thickness, fillet_cap)
@@ -301,10 +306,7 @@ def build_geometry(case):
     if throat_eps > 1:
         if (surface[0][0] - spike_entry[0]) * flow_direction[0] + (surface[0][1] - spike_entry[1]) * flow_direction[1] <= 0:
             raise ValueError("First spike point must lie downstream of spike_entry for throat_eps > 1.")
-        # ponytail: Option A embeds the straight uniform-flow ramp inside BSpline(1) (~7.6 um max deviation); switch to Option B (explicit Line(12) in write_gmsh_geometry_file.py) if exact straightness is required.
         if thruster_type == "cd":
-            if throat_length / throat_eps <= 2 * boundary_layer_thickness:
-                raise ValueError("The CD throat is too small for the two boundary layers.")
             entry_pm_angle = results.get("entry_pm_angle")
             if entry_pm_angle is None or not isfinite(float(entry_pm_angle)) or float(entry_pm_angle) <= 0:
                 raise ValueError("A positive finite entry_pm_angle is required for CD thruster geometry.")
@@ -382,7 +384,7 @@ def build_geometry(case):
             )
     elif thruster_type == "conv":
         boundary_layer[1:5] = _offset_arc(spike[1:5], boundary_layer_thickness)
-        boundary_layer[5:10] = _offset_arc(spike[5:10], boundary_layer_thickness)
+        boundary_layer[5:throat_index + 1] = _offset_arc(spike[5:throat_index + 1], boundary_layer_thickness)
         boundary_layer[0] = (
             spike[0][0] + boundary_layer_thickness * throat_direction[0],
             spike[0][1] + boundary_layer_thickness * throat_direction[1],

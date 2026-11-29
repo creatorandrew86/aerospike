@@ -4,7 +4,6 @@ import math
 from core import cea
 
 G0 = 9.80665
-# ponytail: hardcoded streamtube efficiency; expose in UI when user-tunable loss calibration is needed
 ETA = 0.97
 
 

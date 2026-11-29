@@ -1,9 +1,12 @@
 """Convergent-nozzle geometry helpers for Gmsh aerospike meshes."""
 
-from math import atan2, cos, hypot, radians, sin, tan
+from math import atan2, cos, radians, sin, tan
 
 CONVERGENT_NOZZLE_ANGLE = 45
 FILLET_RADIUS_RATIO = 0.04
+THROAT_FILLET_RADIUS_RATIO = 1.5
+INLET_FILLET_SEGMENTS = 3
+THROAT_FILLET_SEGMENTS = 16
 
 
 def _cross(first, second):
@@ -27,11 +30,8 @@ def conv_nozzle_contour(
     convergent_nozzle_angle=CONVERGENT_NOZZLE_ANGLE,
 ):
     """Build the convergent spike extension from two normally filleted corners."""
-    target_dx = surface[1][0] - surface[0][0]
-    target_dy = surface[1][1] - surface[0][1]
-    target_length = hypot(target_dx, target_dy)
-    if target_length == 0:
-        raise ValueError("The aerospike throat must begin with two distinct points.")
+    if not surface:
+        raise ValueError("The aerospike throat requires at least one point.")
 
     extension_direction = throat_direction[1], -throat_direction[0]
     angle = radians(convergent_nozzle_angle)
@@ -40,7 +40,14 @@ def conv_nozzle_contour(
     clear_inlet_length = inlet_length - 2 * boundary_layer_thickness
     if clear_inlet_length <= 0:
         raise ValueError("The inlet length must exceed its two boundary-layer offsets.")
-    fillet_radius = boundary_layer_thickness + clear_inlet_length * FILLET_RADIUS_RATIO
+    available_fillet_radius = (inlet_length - throat_length) / (1.0 - cos(angle))
+    inlet_radius = min(
+        boundary_layer_thickness + clear_inlet_length * FILLET_RADIUS_RATIO,
+        0.45 * available_fillet_radius,
+    )
+    throat_radius = min(THROAT_FILLET_RADIUS_RATIO * throat_length, 0.9 * available_fillet_radius - inlet_radius)
+    if inlet_radius <= boundary_layer_thickness or throat_radius <= 0:
+        raise ValueError("The convergent fillet radii do not fit this geometry.")
     spike_start = surface[0]
     directions = (
         (extension_direction[0] * cos(angle) - extension_direction[1] * sin(angle),
@@ -52,7 +59,7 @@ def conv_nozzle_contour(
         directions,
         key=lambda direction: direction[0] * throat_direction[0] + direction[1] * throat_direction[1],
     )
-    spike_direction = target_dx / target_length, target_dy / target_length
+    spike_direction = extension_direction
     first_turn = atan2(
         _cross(extension_direction, line_direction),
         extension_direction[0] * line_direction[0] + extension_direction[1] * line_direction[1],
@@ -64,8 +71,8 @@ def conv_nozzle_contour(
     if min(abs(first_turn), abs(second_turn)) < 1e-8:
         raise ValueError("The convergent fillets require two distinct directions.")
 
-    first_tangent = fillet_radius * tan(abs(first_turn) / 2)
-    second_tangent = fillet_radius * tan(abs(second_turn) / 2)
+    first_tangent = inlet_radius * tan(abs(first_turn) / 2)
+    second_tangent = throat_radius * tan(abs(second_turn) / 2)
     throat_corner = (
         spike_start[0] - second_tangent * spike_direction[0],
         spike_start[1] - second_tangent * spike_direction[1],
@@ -104,6 +111,6 @@ def conv_nozzle_contour(
         throat_corner[1] - second_tangent * line_direction[1],
     )
 
-    point_3, point_4 = corner_fillet(point_2, extension_direction, first_turn, fillet_radius, 3)
-    point_7, point_8, point_9 = corner_fillet(point_6, line_direction, second_turn, fillet_radius, 4)
-    return [inlet_start, point_2, point_3, point_4, point_5, point_6, point_7, point_8, point_9] + surface
+    inlet_arc = corner_fillet(point_2, extension_direction, first_turn, inlet_radius, INLET_FILLET_SEGMENTS)
+    throat_arc = corner_fillet(point_6, line_direction, second_turn, throat_radius, THROAT_FILLET_SEGMENTS)
+    return [inlet_start, point_2, *inlet_arc, point_5, point_6, *throat_arc] + surface

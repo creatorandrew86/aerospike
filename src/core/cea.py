@@ -7,11 +7,8 @@ from scipy.interpolate import PchipInterpolator
 from scipy.optimize import brentq
 
 
-# ponytail: @lru_cache on cea.py scalar keys eliminates all redundant CEA work;
-# remaining O(N) Python segment loops in spike_component (~4 ms at N=50, ~0.25-0.5 s at N=10000)
-# only justify vectorizing if high-N (>1000) sweeps measurably lag.
 @lru_cache(maxsize=16)
-def _cached_cea_object(oxidizer: str, fuel: str) -> CEA_Obj:
+def _cea_object(oxidizer: str, fuel: str) -> CEA_Obj:
     return CEA_Obj(
         oxName=oxidizer,
         fuelName=fuel,
@@ -22,30 +19,47 @@ def _cached_cea_object(oxidizer: str, fuel: str) -> CEA_Obj:
     )
 
 
-def _cea_object(inputs: dict) -> CEA_Obj:
-    return _cached_cea_object(inputs["oxidizer"], inputs["fuel"])
+SONIC_AREA_RATIO_SEAM = 1.0001
+
+
+def _isentropic_area_ratio(mach: float, throat_gamma: float) -> float:
+    gamma_plus_one = throat_gamma + 1.0
+    gamma_minus_one = throat_gamma - 1.0
+    stagnation_ratio = (2.0 / gamma_plus_one) * (1.0 + 0.5 * gamma_minus_one * mach * mach)
+    return (stagnation_ratio ** (gamma_plus_one / (2.0 * gamma_minus_one))) / mach
 
 
 @lru_cache(maxsize=4096)
 def _eps_from_mach(oxidizer: str, fuel: str, pc: float, mr: float, mach: float, upper: float) -> float:
-    c = _cached_cea_object(oxidizer, fuel)
+    if mach <= 1.0:
+        return 1.0
+    cea_obj = _cea_object(oxidizer, fuel)
+    seam_mach = _mach_from_eps(oxidizer, fuel, pc, mr, SONIC_AREA_RATIO_SEAM)
+    if mach <= seam_mach:
+        _, throat_gamma = cea_obj.get_Throat_MolWt_gamma(Pc=pc, MR=mr)
+        isentropic_eps_at_mach = _isentropic_area_ratio(mach, float(throat_gamma))
+        isentropic_eps_at_seam = _isentropic_area_ratio(seam_mach, float(throat_gamma))
+        seam_scale = (SONIC_AREA_RATIO_SEAM - 1.0) / max(isentropic_eps_at_seam - 1.0, 1e-12)
+        return 1.0 + seam_scale * (isentropic_eps_at_mach - 1.0)
 
     def residual(eps):
-        return mach - c.get_MachNumber(Pc=pc, MR=mr, eps=eps)
+        return mach - cea_obj.get_MachNumber(Pc=pc, MR=mr, eps=eps)
 
-    return brentq(residual, 1, upper)
+    return brentq(residual, SONIC_AREA_RATIO_SEAM, upper)
 
 
 def eps_from_mach(inputs: dict, mach: float) -> float:
     """Solve CEA area ratio eps for a given supersonic Mach number."""
-    mach = max(float(mach), 1 + 1e-6)
+    mach = max(float(mach), 1.0)
     upper = max(1000.0, float(inputs.get("eps") or 1000.0) * 1.1)
     return _eps_from_mach(inputs["oxidizer"], inputs["fuel"], float(inputs["Pc"]), float(inputs["MR"]), mach, upper)
 
 
 @lru_cache(maxsize=1024)
 def _mach_from_eps(oxidizer: str, fuel: str, pc: float, mr: float, eps: float) -> float:
-    return max(_cached_cea_object(oxidizer, fuel).get_MachNumber(Pc=pc, MR=mr, eps=eps), 1 + 1e-6)
+    if eps <= 1.0:
+        return 1.0
+    return max(_cea_object(oxidizer, fuel).get_MachNumber(Pc=pc, MR=mr, eps=eps), 1.0)
 
 
 def entry_conditions(inputs: dict) -> float:
@@ -62,7 +76,7 @@ def exit_mach(inputs: dict) -> float:
 
 @lru_cache(maxsize=1024)
 def _gamma_from_eps(oxidizer: str, fuel: str, pc: float, mr: float, eps: float) -> float:
-    return _cached_cea_object(oxidizer, fuel).get_exit_MolWt_gamma(Pc=pc, MR=mr, eps=eps)[1]
+    return _cea_object(oxidizer, fuel).get_exit_MolWt_gamma(Pc=pc, MR=mr, eps=eps)[1]
 
 
 def gamma_from_eps(inputs: dict, eps: float) -> float:
@@ -72,7 +86,7 @@ def gamma_from_eps(inputs: dict, eps: float) -> float:
 @lru_cache(maxsize=128)
 def _prandtl_meyer_from_mach(oxidizer: str, fuel: str, pc: float, mr: float, eps_max: float) -> Callable[[float], float]:
     """Build exact real-gas Prandtl-Meyer interpolator nu(M) = integral(sqrt(M^2 - 1) dV / V)."""
-    c = _cached_cea_object(oxidizer, fuel)
+    c = _cea_object(oxidizer, fuel)
     eps_range = 1.0 + np.geomspace(1e-4, eps_max - 1.0, num=80)
 
     mach_list = [1.0]
@@ -102,7 +116,7 @@ def prandtl_meyer_from_mach(inputs: dict) -> Callable[[float], float]:
 def _sonic_throat_state(
     oxidizer: str, fuel: str, pc: float, mr: float, eps_ref: float
 ) -> tuple[float, float, float, float, float, float, float]:
-    c = _cached_cea_object(oxidizer, fuel)
+    c = _cea_object(oxidizer, fuel)
     v_t = float(c.get_SonicVelocities(Pc=pc, MR=mr, eps=eps_ref)[1])
     rho_t = float(c.get_Densities(Pc=pc, MR=mr, eps=eps_ref)[1])
     _, visc_mp, _, pr = c.get_Throat_Transport(Pc=pc, MR=mr)
@@ -120,7 +134,7 @@ def sonic_throat_state(inputs: dict) -> tuple[float, float, float, float, float,
 
 @lru_cache(maxsize=16384)
 def _pressure_from_eps(oxidizer: str, fuel: str, pc: float, mr: float, eps: float) -> float:
-    return pc / _cached_cea_object(oxidizer, fuel).get_PcOvPe(Pc=pc, MR=mr, eps=eps)
+    return pc / _cea_object(oxidizer, fuel).get_PcOvPe(Pc=pc, MR=mr, eps=eps)
 
 
 def pressure_from_eps(inputs: dict, eps: float) -> float:
@@ -129,7 +143,7 @@ def pressure_from_eps(inputs: dict, eps: float) -> float:
 
 @lru_cache(maxsize=512)
 def _eps_from_pressure_ratio(oxidizer: str, fuel: str, pc: float, mr: float, pr: float) -> float:
-    return float(_cached_cea_object(oxidizer, fuel).get_eps_at_PcOvPe(Pc=pc, MR=mr, PcOvPe=pr))
+    return float(_cea_object(oxidizer, fuel).get_eps_at_PcOvPe(Pc=pc, MR=mr, PcOvPe=pr))
 
 
 def eps_from_pressure_ratio(inputs: dict) -> float:
@@ -144,7 +158,7 @@ def ideal_expansion_pressure(inputs: dict) -> float:
 
 @lru_cache(maxsize=512)
 def _cfd_setup(oxidizer: str, fuel: str, pc: float, mr: float, effective_throat_eps: float) -> tuple[float, float]:
-    c = _cached_cea_object(oxidizer, fuel)
+    c = _cea_object(oxidizer, fuel)
     entry_mach = _mach_from_eps(oxidizer, fuel, pc, mr, effective_throat_eps)
     return (
         c.get_Tcomb(Pc=pc, MR=mr),
@@ -167,7 +181,7 @@ def cfd_setup(inputs: dict) -> dict:
 def _effective_throat_conditions(
     oxidizer: str, fuel: str, pc: float, mr: float, throat_eps: float, eps_if_sonic: float | None
 ) -> tuple[float, float]:
-    c = _cached_cea_object(oxidizer, fuel)
+    c = _cea_object(oxidizer, fuel)
     if throat_eps <= 1:
         effective_throat_velocity = c.get_SonicVelocities(Pc=pc, MR=mr, eps=eps_if_sonic)[1]
         effective_throat_rho = c.get_Densities(Pc=pc, MR=mr, eps=eps_if_sonic)[1]
@@ -190,7 +204,7 @@ def effective_throat_conditions(inputs: dict) -> tuple[float, float]:
 
 @lru_cache(maxsize=512)
 def _exit_conditions(oxidizer: str, fuel: str, pc: float, mr: float, eps: float) -> tuple[float, float]:
-    c = _cached_cea_object(oxidizer, fuel)
+    c = _cea_object(oxidizer, fuel)
     exit_velocity = c.get_SonicVelocities(Pc=pc, MR=mr, eps=eps)[2] * c.get_MachNumber(Pc=pc, MR=mr, eps=eps)
     exit_rho = c.get_Densities(Pc=pc, MR=mr, eps=eps)[2]
     return exit_velocity, exit_rho
