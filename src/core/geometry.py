@@ -4,8 +4,10 @@ import warnings
 from core import cea
 
 BL_YPLUS_TARGET = 0.7
+BL_RE_LAM = 1.0e4
+BL_RE_TURB = 1.0e5
 _CD_THROAT_R_EFF = 0.95
-_CONV_THROAT_R_EFF = 0.75
+_CONV_THROAT_R_EFF = 1.5
 
 
 def _mach_angle(mach: float) -> float:
@@ -239,38 +241,43 @@ def _boundary_layer_properties(
     inputs: dict,
     spike: tuple[list[float], list[float], list[float]] | None = None,
 ) -> tuple[float, float, float] | tuple[float, float, float, list[float], list[float]]:
-    """Compute sonic-throat Cd, BL thickness, y+=1 first cell height, and optional spike BL march.
+    """Compute sonic-throat Cd, BL thickness, first cell height (BL_YPLUS_TARGET = 0.7), and optional spike BL march.
 
-    Uses Stratford (1964) turbulent Cd (Rc/dh=1), Crocco-Busemann 1/7-law delta/delta*,
-    Tang & Fenn (1978) laminar Cd, clamped low-Re bounds, and an optional compressible 2D
-    Von Karman momentum-integral march along the spike surface.
+    Uses a log-linear blend over Re_t in BL_RE_LAM..BL_RE_TURB between Tang & Fenn (1978)
+    laminar and Stratford (1964) turbulent Cd (Rc/dh=1), Crocco-Busemann 1/7-law delta/delta*,
+    clamped low-Re bounds, and an optional compressible 2D Von Karman momentum-integral march.
     """
     v_t, rho_t, mu_t, pr, gamma, t0, t_t = cea.sonic_throat_state(inputs)
     if min(throat_gap, v_t, rho_t, mu_t, t_t) <= 0.0:
         raise ValueError("Throat gap and sonic transport properties must be positive.")
 
-    # Compute sonic-throat Reynolds number and turbulent (Stratford) or laminar (Tang & Fenn) closures.
     sonic_gap = throat_gap / max(1.0, float(inputs.get("effective_throat_eps") or 1.0))
     d_h = 2.0 * sonic_gap
     re_t = max((rho_t * v_t * d_h) / mu_t, 1e-6)
+    w = min(1.0, max(0.0, math.log(re_t / BL_RE_LAM) / math.log(BL_RE_TURB / BL_RE_LAM)))
 
-    if re_t >= 1e5:
-        cd_visc = 1.0 - 0.0525 * (re_t ** -0.2)
-        delta_over_delta_star = 1.0 / (0.125 + 0.175 * (pr ** (1.0 / 3.0)) * max(0.0, t0 / t_t - 1.0))
-        cf = 0.058 * (re_t ** -0.2)
-    else:
-        re_cd = max(re_t, 1.0)
-        cd_visc = (
+    cd_turb = min(1.0, max(1.0 - 0.0525 * (re_t ** -0.2), 0.1))
+    ratio_turb = 1.0 / (0.125 + 0.175 * (pr ** (1.0 / 3.0)) * max(0.0, t0 / t_t - 1.0))
+    cf_turb = 0.058 * (re_t ** -0.2)
+
+    re_cd = max(re_t, 1.0)
+    cd_lam = min(
+        1.0,
+        max(
             1.0
             - ((gamma + 1.0) / 2.0) ** 0.75 * (3.266 - 2.128 / (gamma + 1.0)) * (re_cd ** -0.5)
-            + 0.9428 * (gamma - 1.0) * (gamma + 2.0) / math.sqrt(gamma + 1.0) / re_cd
-        )
-        delta_over_delta_star = 5.0 / 1.7208
-        cf = 0.664 * (re_t ** -0.5)
+            + 0.9428 * (gamma - 1.0) * (gamma + 2.0) / math.sqrt(gamma + 1.0) / re_cd,
+            0.1,
+        ),
+    )
+    ratio_lam = 5.0 / 1.7208
+    cf_lam = 0.664 * (re_t ** -0.5)
 
-    # Derive throat BL thickness and y+=1 first cell height from bounded Cd and wall shear.
-    cd_visc = min(1.0, max(cd_visc, 0.1))
-    bl_thickness = min(delta_over_delta_star * 0.5 * (1.0 - cd_visc) * sonic_gap, 0.5 * sonic_gap)
+    cd_visc = (1.0 - w) * cd_lam + w * cd_turb
+    bl_lam = ratio_lam * 0.5 * (1.0 - cd_lam) * sonic_gap
+    bl_turb = ratio_turb * 0.5 * (1.0 - cd_turb) * sonic_gap
+    bl_thickness = min((1.0 - w) * bl_lam + w * bl_turb, 0.5 * sonic_gap)
+    cf = (1.0 - w) * cf_lam + w * cf_turb
     u_tau = v_t * math.sqrt(0.5 * cf)
     delta_y1 = BL_YPLUS_TARGET * mu_t / (rho_t * u_tau)
     default_curvature_ratio = (
@@ -292,11 +299,10 @@ def _boundary_layer_properties(
         raise ValueError("Spike coordinates and Mach distribution must be non-empty and equal length.")
 
     # Select compressible closure constants and initialize momentum thickness at the spike entry.
-    is_turbulent = re_t >= 1e5
-    recovery_factor = pr ** (1.0 / 3.0 if is_turbulent else 0.5)
-    incompressible_delta_over_theta = 72.0 / 7.0 if is_turbulent else 5.0 / 0.664
-    incompressible_shape_factor = 9.0 / 7.0 if is_turbulent else 2.592
-    shape_factor_mach_slope = 2.22 if is_turbulent else 3.592
+    recovery_factor = (1.0 - w) * (pr ** 0.5) + w * (pr ** (1.0 / 3.0))
+    incompressible_delta_over_theta = (1.0 - w) * (5.0 / 0.664) + w * (72.0 / 7.0)
+    incompressible_shape_factor = (1.0 - w) * 2.592 + w * (9.0 / 7.0)
+    shape_factor_mach_slope = (1.0 - w) * 3.592 + w * 2.22
     gamma_minus_one = max(gamma - 1.0, 1e-6)
 
     entry_mach = max(float(spike_mach[0]), 1.0)
@@ -326,9 +332,8 @@ def _boundary_layer_properties(
         # Evaluate Eckert skin friction, compressible shape factor, and exact integrating-factor step.
         momentum_reynolds = max((mid_edge_density * mid_edge_velocity * momentum_thickness) / mid_edge_viscosity, 10.0)
         half_skin_friction = (
-            0.0128 * (eckert_temp_ratio ** -0.575) * (momentum_reynolds ** -0.25)
-            if is_turbulent
-            else 0.2205 * (eckert_temp_ratio ** -0.3) * (momentum_reynolds ** -1.0)
+            (1.0 - w) * 0.2205 * (eckert_temp_ratio ** -0.3) * (momentum_reynolds ** -1.0)
+            + w * 0.0128 * (eckert_temp_ratio ** -0.575) * (momentum_reynolds ** -0.25)
         )
         wall_factor = 1.0 + mid_recovery_heating
         rho_w = mid_edge_density / wall_factor
