@@ -193,19 +193,19 @@ def _save_comparison_tables(col_names, tables_data, parent):
         messagebox.showerror("Error", f"Failed to save file: {e}", parent=parent)
 
 
-def _resolve_comparison_inputs(ui, angelino, streamtube, bell_ideal, bell_eps):
+def _resolve_comparison_inputs(ui):
     results = ui.case.get("results", {})
     definition = ui.case.get("definition", {})
     if not results.get("x"):
         messagebox.showerror("Error", "Run the program before analyzing performance.")
         return None
     flags = [
-        flag if flag is not None else bool(getattr(ui, attr, tk.BooleanVar()).get())
-        for flag, attr in (
-            (angelino, "compare_angelino_var"),
-            (streamtube, "compare_streamtube_var"),
-            (bell_ideal, "compare_bell_ideal_var"),
-            (bell_eps, "compare_bell_eps_var"),
+        bool(getattr(ui, attr, tk.BooleanVar()).get())
+        for attr in (
+            "compare_angelino_var",
+            "compare_streamtube_var",
+            "compare_bell_ideal_var",
+            "compare_bell_eps_var",
         )
     ]
     base_inputs = {**definition, "eps": definition.get("eps") if definition.get("eps") is not None else results.get("eps")}
@@ -218,14 +218,8 @@ def _resolve_comparison_inputs(ui, angelino, streamtube, bell_ideal, bell_eps):
     return methods, raw_text, raw_mode, ui.case
 
 
-def generate_table(
-    ui,
-    angelino: bool = None,
-    streamtube: bool = None,
-    bell_ideal: bool = None,
-    bell_eps: bool = None,
-):
-    resolved = _resolve_comparison_inputs(ui, angelino, streamtube, bell_ideal, bell_eps)
+def generate_performance_comparison_table(ui):
+    resolved = _resolve_comparison_inputs(ui)
     if resolved is None:
         return
     methods, raw_text, raw_mode, case_snapshot = resolved
@@ -346,14 +340,8 @@ def generate_table(
     run_with_loading_circle(ui, "comparison_loading_circle", compute, render)
 
 
-def generate_graph(
-    ui,
-    angelino: bool = None,
-    streamtube: bool = None,
-    bell_ideal: bool = None,
-    bell_eps: bool = None,
-):
-    resolved = _resolve_comparison_inputs(ui, angelino, streamtube, bell_ideal, bell_eps)
+def generate_performance_comparison_graph(ui):
+    resolved = _resolve_comparison_inputs(ui)
     if resolved is None:
         return
     methods, raw_text, raw_mode, case_snapshot = resolved
@@ -550,7 +538,3 @@ def generate_graph(
         render_plot()
 
     run_with_loading_circle(ui, "comparison_loading_circle", compute, render)
-
-
-generate_performance_comparison_table = generate_table
-generate_performance_comparison_graph = generate_graph

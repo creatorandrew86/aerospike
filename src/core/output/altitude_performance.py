@@ -1,3 +1,4 @@
+import csv
 import importlib
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -52,11 +53,11 @@ def _save_table(data_rows, parent):
         return
     try:
         is_csv = file_path.lower().endswith(".csv")
-        with open(file_path, "w", encoding="utf-8") as f:
+        with open(file_path, "w", encoding="utf-8", newline="" if is_csv else None) as f:
             if is_csv:
-                f.write("Condition,Altitude (km),P_atm (bar),Thrust (kN),CF,Isp (s)\n")
-                for r in data_rows:
-                    f.write(f'"{r[0]}",{r[1]},{r[2]},{r[3]},{r[4]},{r[5]}\n')
+                writer = csv.writer(f)
+                writer.writerow(["Condition", "Altitude (km)", "P_atm (bar)", "Thrust (kN)", "CF", "Isp (s)"])
+                writer.writerows(data_rows)
             else:
                 f.write(f"{'Condition':<18} {'Altitude (km)':>14} {'P_atm (bar)':>12} {'Thrust (kN)':>14} {'CF':>8} {'Isp (s)':>10}\n")
                 f.write("-" * 81 + "\n")

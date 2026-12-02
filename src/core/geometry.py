@@ -23,6 +23,24 @@ def _toroidal_throat_gap(radius: float, throat_area: float, expansion_angle: flo
     return (throat_area / math.pi) / (radius + math.sqrt(disc))
 
 
+def toroidal_cd_sonic_gap(
+    throat_gap: float,
+    throat_eps: float,
+    center_y: float,
+    sin_expansion: float,
+    entry_pm_angle: float,
+) -> float:
+    """Compute toroidal CD sonic throat gap accounting for upstream annular radius growth."""
+    sonic_gap = throat_gap / throat_eps
+    if center_y > 0.0 and entry_pm_angle > 0.0:
+        k = sin_expansion / (center_y * math.tan(0.5 * entry_pm_angle))
+        b = 1.0 + k * throat_gap
+        disc = b * b - 4.0 * k * sonic_gap
+        if disc > 0.0:
+            return sonic_gap / (0.5 * (b + math.sqrt(disc)))
+    return sonic_gap
+
+
 def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
     """Generate aerospike contour coordinates, sizing parameters, and CFD inlet setup."""
     errors = []
@@ -60,7 +78,7 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
         "eps_x": [None] * N,
     }
 
-    if inputs.get("nozzle_choice") in ("design_pressure", "pressure", "pressure_ratio") or (
+    if inputs.get("nozzle_choice") == "design_pressure" or (
         inputs.get("eps") is None and inputs.get("pressure_ratio") is not None
     ):
         try:
@@ -109,7 +127,7 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
     if sizing:
         if aerospike_type == "toroidal":
             try:
-                mfr, radius, throat_area, throat_length, bl_thickness, bl_first_cell = sizing_toroidal(
+                mfr, radius, throat_length, bl_thickness, bl_first_cell = sizing_toroidal(
                     inputs, expansion_angle, mfr, radius
                 )
             except Exception as e:
@@ -118,7 +136,7 @@ def generate_aerospike_contour(inputs: dict) -> tuple[dict, dict, list[str]]:
 
         if aerospike_type == "linear":
             try:
-                mfr, width, length, throat_area, throat_length, bl_thickness, bl_first_cell = sizing_linear(
+                mfr, width, length, throat_length, bl_thickness, bl_first_cell = sizing_linear(
                     inputs, mfr, width, length
                 )
             except Exception as e:
@@ -251,7 +269,19 @@ def _boundary_layer_properties(
     if min(throat_gap, v_t, rho_t, mu_t, t_t) <= 0.0:
         raise ValueError("Throat gap and sonic transport properties must be positive.")
 
-    sonic_gap = throat_gap / max(1.0, float(inputs.get("effective_throat_eps") or 1.0))
+    throat_eps = max(1.0, float(inputs.get("effective_throat_eps") or 1.0))
+    sonic_gap = throat_gap / throat_eps
+    if throat_eps > 1.0 and inputs.get("aerospike_type") == "toroidal":
+        r_cowl = inputs.get("radius") or (
+            inputs.get("mfr") and math.sqrt(float(inputs["mfr"]) / (math.pi * math.prod(cea.exit_conditions(inputs))))
+        )
+        if r_cowl and r_cowl > 0.0:
+            pm = cea.prandtl_meyer_from_mach(inputs)
+            entry_pm = pm(cea.entry_conditions(inputs))
+            exp_angle = pm(cea.exit_mach(inputs)) - entry_pm
+            sonic_gap = toroidal_cd_sonic_gap(
+                throat_gap, throat_eps, float(r_cowl) - 0.5 * throat_gap * math.cos(exp_angle), math.sin(exp_angle), entry_pm
+            )
     d_h = 2.0 * sonic_gap
     re_t = max((rho_t * v_t * d_h) / mu_t, 1e-6)
     w = min(1.0, max(0.0, math.log(re_t / BL_RE_LAM) / math.log(BL_RE_TURB / BL_RE_LAM)))
@@ -280,14 +310,7 @@ def _boundary_layer_properties(
     cf = (1.0 - w) * cf_lam + w * cf_turb
     u_tau = v_t * math.sqrt(0.5 * cf)
     delta_y1 = BL_YPLUS_TARGET * mu_t / (rho_t * u_tau)
-    default_curvature_ratio = (
-        _CD_THROAT_R_EFF if float(inputs.get("effective_throat_eps") or 1.0) > 1.0 else _CONV_THROAT_R_EFF
-    )
-    effective_curvature_ratio = (
-        default_curvature_ratio
-        if inputs.get("throat_curvature_ratio") is None
-        else float(inputs["throat_curvature_ratio"])
-    )
+    effective_curvature_ratio = _CD_THROAT_R_EFF if throat_eps > 1.0 else _CONV_THROAT_R_EFF
     cd_2d = _inviscid_throat_cd(gamma, effective_curvature_ratio)
     cd = min(1.0, max(cd_visc * cd_2d, 0.1))
 
@@ -392,7 +415,7 @@ def sizing_toroidal(
     expansion_angle: float,
     mfr: float | None = None,
     radius: float | None = None,
-) -> tuple[float, float, float, float, float | None, float | None]:
+) -> tuple[float, float, float, float | None, float | None]:
     """Size toroidal aerospike using inclined conical-frustum throat gap and viscous Cd correction."""
     exit_velocity, exit_rho = cea.exit_conditions(inputs)
     effective_throat_velocity, effective_throat_rho = cea.effective_throat_conditions(inputs)
@@ -417,7 +440,7 @@ def sizing_toroidal(
         throat_area /= cd
         throat_length = _toroidal_throat_gap(radius, throat_area, expansion_angle)
 
-    return mfr, radius, throat_area, throat_length, bl_thickness, bl_first_cell
+    return mfr, radius, throat_length, bl_thickness, bl_first_cell
 
 
 def sizing_linear(
@@ -425,7 +448,7 @@ def sizing_linear(
     mfr: float | None = None,
     width: float | None = None,
     length: float | None = None,
-) -> tuple[float, float, float, float, float, float | None, float | None]:
+) -> tuple[float, float, float, float, float | None, float | None]:
     """Size symmetric two-sided linear aerospike with unified viscous Cd contour/CFD correction."""
     exit_velocity, exit_rho = cea.exit_conditions(inputs)
     effective_throat_velocity, effective_throat_rho = cea.effective_throat_conditions(inputs)
@@ -451,5 +474,5 @@ def sizing_linear(
         throat_area /= cd
         throat_length = throat_area / (2.0 * length)
 
-    return mfr, width, length, throat_area, throat_length, bl_thickness, bl_first_cell
+    return mfr, width, length, throat_length, bl_thickness, bl_first_cell
 

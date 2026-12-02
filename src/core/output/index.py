@@ -13,11 +13,6 @@ from .performance_comparison import (
 from .graph_contour import graph_output
 from .write_results_file import write_results
 
-show_altitude_performance_table = generate_altitude_performance_table
-show_altitude_performance_graph = generate_altitude_performance_graph
-show_performance_comparison_table = generate_performance_comparison_table
-show_performance_comparison_graph = generate_performance_comparison_graph
-
 
 # Errors
 def show_errors(ui):
@@ -73,22 +68,46 @@ def save_mesh_file(ui):
     )
     if not mesh_path:
         return
-    mesh_format = Path(mesh_path).suffix.lower() or mesh_type.get().lower()
-    if not mesh_format:
+    mesh_format = (Path(mesh_path).suffix or mesh_type.get()).lower()
+    if mesh_format not in {".msh", ".su2", ".cgns", ".vtk"}:
         messagebox.showerror("Error", "Choose a mesh extension: .msh, .su2, .cgns, or .vtk.")
         return
-    if not Path(mesh_path).suffix:
-        mesh_path += mesh_format
-    from cfd.write_mesh_file import write_mesh
+    path = Path(mesh_path)
+    if path.suffix.lower() != mesh_format:
+        path = path.with_suffix(mesh_format)
+
+    from tempfile import TemporaryDirectory
+    from cfd.geometry.write_gmsh_geometry_file import generate_geometry_file
+    from cfd.mesh_quality import compute_gmsh_mesh_quality
     from ui import layout
+
+    def write_mesh():
+        try:
+            import gmsh
+        except ImportError as error:
+            raise RuntimeError("Gmsh is required to generate mesh files.") from error
+
+        with TemporaryDirectory() as directory:
+            geo_path = Path(directory) / "geometry.geo"
+            geo_path.write_text(generate_geometry_file(ui.case), encoding="utf-8")
+
+            quality = None
+            gmsh.initialize(interruptible=False)
+            try:
+                gmsh.open(str(geo_path))
+                gmsh.model.mesh.generate(2)
+                gmsh.write(str(path))
+                quality = compute_gmsh_mesh_quality()
+            finally:
+                gmsh.finalize()
+
+        ui.case.setdefault("cfd", {})["mesh_quality"] = quality
 
     def done(_):
         layout.build_mesh_quality_frame(ui)
         messagebox.showinfo("Mesh Saved", "Mesh successfully saved.")
 
-    layout.run_with_loading_circle(
-        ui, "mesh_loading_circle", lambda: write_mesh(ui.case, mesh_path, mesh_format), done
-    )
+    layout.run_with_loading_circle(ui, "mesh_loading_circle", write_mesh, done)
 
 
 def show_mesh_quality(ui):

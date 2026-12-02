@@ -7,6 +7,7 @@ from math import atan2, cos, hypot, isfinite, log, radians, sin, sqrt
 from cfd.geometry import mesh
 from cfd.geometry.cd_thruster import cd_nozzle_contour
 from cfd.geometry.conv_thruster import conv_nozzle_contour
+from core.geometry import toroidal_cd_sonic_gap
 from core.input import process_inputs_on_gmsh_geometry
 
 
@@ -290,6 +291,14 @@ def build_geometry(case):
     cowl_lip, spike_entry, throat_direction, flow_direction = _throat_geometry(results, surface, scale)
     throat_length = float(results["throat_length"])
     sonic_throat_length = throat_length / throat_eps if thruster_type == "cd" else throat_length
+    if thruster_type == "cd":
+        entry_pm_angle = results.get("entry_pm_angle")
+        if entry_pm_angle is None or not isfinite(float(entry_pm_angle)) or float(entry_pm_angle) <= 0:
+            raise ValueError("A positive finite entry_pm_angle is required for CD thruster geometry.")
+        if results.get("aerospike_type") == "toroidal":
+            sonic_throat_length = toroidal_cd_sonic_gap(
+                throat_length, throat_eps, 0.5 * (spike_entry[1] + cowl_lip[1]), throat_direction[0], float(entry_pm_angle)
+            )
     max_bl_thickness = 0.15 * sonic_throat_length
     if thruster_type in ("cd", "conv"):
         half_scale = 0.5 if thruster_type == "cd" else 1.0
@@ -307,9 +316,6 @@ def build_geometry(case):
         if (surface[0][0] - spike_entry[0]) * flow_direction[0] + (surface[0][1] - spike_entry[1]) * flow_direction[1] <= 0:
             raise ValueError("First spike point must lie downstream of spike_entry for throat_eps > 1.")
         if thruster_type == "cd":
-            entry_pm_angle = results.get("entry_pm_angle")
-            if entry_pm_angle is None or not isfinite(float(entry_pm_angle)) or float(entry_pm_angle) <= 0:
-                raise ValueError("A positive finite entry_pm_angle is required for CD thruster geometry.")
             lower, cowl = cd_nozzle_contour(
                 spike_entry, cowl_lip, throat_direction, throat_length,
                 contraction_ratio, throat_eps, float(entry_pm_angle) / 2,

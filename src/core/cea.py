@@ -74,15 +74,6 @@ def exit_mach(inputs: dict) -> float:
     )
 
 
-@lru_cache(maxsize=1024)
-def _gamma_from_eps(oxidizer: str, fuel: str, pc: float, mr: float, eps: float) -> float:
-    return _cea_object(oxidizer, fuel).get_exit_MolWt_gamma(Pc=pc, MR=mr, eps=eps)[1]
-
-
-def gamma_from_eps(inputs: dict, eps: float) -> float:
-    return _gamma_from_eps(inputs["oxidizer"], inputs["fuel"], float(inputs["Pc"]), float(inputs["MR"]), float(eps))
-
-
 @lru_cache(maxsize=128)
 def _prandtl_meyer_from_mach(oxidizer: str, fuel: str, pc: float, mr: float, eps_max: float) -> Callable[[float], float]:
     """Build exact real-gas Prandtl-Meyer interpolator nu(M) = integral(sqrt(M^2 - 1) dV / V)."""
@@ -147,7 +138,7 @@ def _eps_from_pressure_ratio(oxidizer: str, fuel: str, pc: float, mr: float, pr:
 
 
 def eps_from_pressure_ratio(inputs: dict) -> float:
-    pr = inputs.get("pressure_ratio", inputs.get("pr"))
+    pr = inputs.get("pressure_ratio")
     pr_val = float(pr) if pr is not None else None
     return _eps_from_pressure_ratio(inputs["oxidizer"], inputs["fuel"], float(inputs["Pc"]), float(inputs["MR"]), pr_val)
 
@@ -157,23 +148,17 @@ def ideal_expansion_pressure(inputs: dict) -> float:
 
 
 @lru_cache(maxsize=512)
-def _cfd_setup(oxidizer: str, fuel: str, pc: float, mr: float, effective_throat_eps: float) -> tuple[float, float]:
-    c = _cea_object(oxidizer, fuel)
-    entry_mach = _mach_from_eps(oxidizer, fuel, pc, mr, effective_throat_eps)
-    return (
-        c.get_Tcomb(Pc=pc, MR=mr),
-        c.get_SonicVelocities(Pc=pc, MR=mr, eps=effective_throat_eps)[2] * entry_mach,
-    )
+def _cfd_setup(oxidizer: str, fuel: str, pc: float, mr: float) -> float:
+    return _cea_object(oxidizer, fuel).get_Tcomb(Pc=pc, MR=mr)
 
 
 def cfd_setup(inputs: dict) -> dict:
-    t_comb, v_inlet = _cfd_setup(
-        inputs["oxidizer"], inputs["fuel"], float(inputs["Pc"]), float(inputs["MR"]), float(inputs["effective_throat_eps"])
+    t_comb = _cfd_setup(
+        inputs["oxidizer"], inputs["fuel"], float(inputs["Pc"]), float(inputs["MR"])
     )
     return {
         "combustion_end_total_temperature": t_comb,
         "combustion_end_total_pressure": inputs["Pc"],
-        "inlet_velocity": v_inlet,
     }
 
 

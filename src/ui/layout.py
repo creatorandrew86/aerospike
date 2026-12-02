@@ -246,8 +246,6 @@ def build_interface(ui):
     ui.unit_design_pressure = ttk.Combobox(p_row, values=["bar", "Pa", "atm", "kPa", "psi", "MPa"], width=5, state='disabled')
     ui.unit_design_pressure.grid(column=1, row=0, padx=(6, 0), sticky='W')
     ui.unit_design_pressure.set("bar")
-    ui.input_pressure_ratio = ui.input_design_pressure
-    ui.pressure_ratio_radio = ui.pressure_radio
 
     ttk.Label(ui.aerospike_tab, text='Thruster Area Ratio:').grid(column=0, row=8, padx=(10, 4), pady=(6, 2), sticky='W')
     ui.input_effective_throat_eps = ttk.Entry(ui.aerospike_tab, width=18)
@@ -321,7 +319,7 @@ def build_interface(ui):
     run_area = ttk.Frame(ui.sizing_area)
     run_area.grid(column=0, row=2, pady=(2, 10), sticky='EW')
     run_area.columnconfigure(0, weight=1)
-    ui.run_button = ttk.Button(run_area, text='Run', command=ui.on_run)
+    ui.run_button = ttk.Button(run_area, text='Run', command=ui.on_solve)
     ui.run_button.grid(column=0, row=0, padx=(0, 6), sticky='EW')
     ui.run_loading_circle = _create_loading_circle(run_area, bg_parent)
     ui.run_loading_circle.grid(column=1, row=0)
@@ -402,7 +400,6 @@ def build_interface(ui):
 
     ui.input_analysis = ttk.Entry(entry_row)
     ui.input_analysis.grid(column=1, row=0, sticky="EW")
-    ui.input_altitude = ui.input_analysis
 
     ui.info_button = _create_info_button(
         entry_row, bg_parent, "Enter one or multiple values separated by comma ','"
@@ -427,7 +424,6 @@ def build_interface(ui):
     ui.altitude_loading_circle = _create_loading_circle(action_row, bg_parent)
     ui.altitude_loading_circle.grid(column=2, row=0, padx=(6, 0))
 
-    ui.generate_analysis_button = ui.table_analysis_button
     ui.input_analysis.bind("<Return>", lambda e: index.generate_altitude_performance_table(ui))
 
     ui.altitude_analysis_frame.grid_remove()
@@ -669,7 +665,7 @@ def build_results_frame(ui):
         )
         row += 1
 
-    ui.fit_results_frame()
+    ui.results_frame.grid_propagate(True)
     ui.notebook.select(ui.results_tab)
 
 

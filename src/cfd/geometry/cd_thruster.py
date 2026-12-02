@@ -10,7 +10,6 @@ CONVERGENT_RADIUS_RATIO = 1.5
 DIVERGENT_RADIUS_RATIO = 0.4
 CONVERGENT_ARC_SEGMENTS = 16
 DIVERGENT_ARC_SEGMENTS = 12
-NOZZLE_POINT_COUNT = 1 + 4 + (CONVERGENT_ARC_SEGMENTS + 1) + DIVERGENT_ARC_SEGMENTS + 9
 FILLET_RADIUS_RATIO = 0.04
 
 
@@ -19,8 +18,6 @@ def _build_profile(
     contraction_ratio,
     expansion_ratio,
     bell_angle,
-    convergent_radius_ratio=CONVERGENT_RADIUS_RATIO,
-    divergent_radius_ratio=DIVERGENT_RADIUS_RATIO,
     boundary_layer_thickness=0.0,
     convergent_nozzle_angle=CONVERGENT_NOZZLE_ANGLE,
     throat_y_slope=0.0,
@@ -28,15 +25,12 @@ def _build_profile(
     """Build the symmetric CD nozzle half-profile ending at the exit lip."""
     values = (
         throat_length, contraction_ratio, expansion_ratio, bell_angle,
-        convergent_radius_ratio, divergent_radius_ratio,
         boundary_layer_thickness, convergent_nozzle_angle, throat_y_slope,
     )
     if not all(isfinite(value) for value in values):
         raise ValueError("CD nozzle parameters must be finite.")
     if throat_length <= 0 or contraction_ratio <= 1 or expansion_ratio <= 1:
         raise ValueError("CD nozzle length must be positive and both ratios must exceed 1.")
-    if min(convergent_radius_ratio, divergent_radius_ratio) <= 0:
-        raise ValueError("CD nozzle fillet ratios must be positive.")
     if boundary_layer_thickness < 0:
         raise ValueError("Boundary-layer thickness must be finite and nonnegative.")
     convergent_angle = radians(convergent_nozzle_angle)
@@ -48,7 +42,7 @@ def _build_profile(
     for step in range(6):
         bell_rise = exit_radius - throat_radius
         divergent_radius = min(
-            divergent_radius_ratio * throat_radius,
+            DIVERGENT_RADIUS_RATIO * throat_radius,
             0.5 * bell_rise / (1 - cos(bell_angle)),
         )
         arc_dx = divergent_radius * sin(bell_angle)
@@ -79,7 +73,7 @@ def _build_profile(
     if inlet_radius <= boundary_layer_thickness:
         raise ValueError("The CD inlet fillet cannot fit its boundary-layer offset.")
     convergent_radius = min(
-        convergent_radius_ratio * throat_radius,
+        CONVERGENT_RADIUS_RATIO * throat_radius,
         0.9 * available_fillet_radius - inlet_radius,
     )
 
@@ -134,9 +128,7 @@ def _build_profile(
             w0 * bell_start[1] + w1 * control[1] + w2 * end[1],
         ))
 
-    profile = [inlet, *inlet_fillet, *convergent_arc, *divergent_arc, *bell]
-    assert len(profile) == NOZZLE_POINT_COUNT
-    return profile
+    return [inlet, *inlet_fillet, *convergent_arc, *divergent_arc, *bell]
 
 
 def cd_nozzle_contour(
@@ -147,8 +139,6 @@ def cd_nozzle_contour(
     contraction_ratio,
     expansion_ratio,
     bell_angle,
-    convergent_radius_ratio=CONVERGENT_RADIUS_RATIO,
-    divergent_radius_ratio=DIVERGENT_RADIUS_RATIO,
     boundary_layer_thickness=0.0,
     convergent_nozzle_angle=CONVERGENT_NOZZLE_ANGLE,
     toroidal=False,
@@ -169,7 +159,6 @@ def cd_nozzle_contour(
     throat_y_slope = axial[1] / center[1] if toroidal else 0.0
     profile = _build_profile(
         throat_length, contraction_ratio, expansion_ratio, bell_angle,
-        convergent_radius_ratio, divergent_radius_ratio,
         boundary_layer_thickness, convergent_nozzle_angle,
         throat_y_slope=throat_y_slope,
     )

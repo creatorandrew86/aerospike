@@ -27,6 +27,7 @@ def on_solve():
         ui.case["cfd"]["setup"] = {}
         ui.case["cfd"]["mesh_quality"] = None
         ui.case["errors"] = input_errors
+        ui.sync_post_solve()
         index.show_errors(ui)
         return
 

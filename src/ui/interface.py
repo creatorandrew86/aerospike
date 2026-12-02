@@ -2,6 +2,8 @@ import tkinter as tk
 
 from .layout import build_interface
 
+_LINEAR_KEYS = ("linear_massflow", "linear_length", "linear_width")
+
 
 class Interface:
     def __init__(self, root: tk, case: dict | None, on_solve: callable):
@@ -13,7 +15,7 @@ class Interface:
             "cfd": {"inputs": {}, "setup": {}, "mesh_quality": None},
             "errors": [],
         }
-        self.build_interface()
+        build_interface(self)
 
 
     @staticmethod
@@ -70,8 +72,6 @@ class Interface:
             "eps": eps_val,
             "design_pressure": p_design_val,
             "unit_design_pressure": unit_p_design,
-            "p_design": p_design_val,
-            "unit_p_design": unit_p_design,
             "effective_throat_eps": self._parse_float(self.input_effective_throat_eps.get()),
             "truncate_percent": self._parse_float(self.input_truncate_percentage.get()),
             "aerospike_resolution": self._parse_int(self.input_aerospike_resolution.get()),
@@ -130,11 +130,6 @@ class Interface:
         self.on_thruster_toggle()
 
 
-    def on_run(self):
-        self.on_solve()
-        self.sync_post_solve()
-
-
     def on_thruster_toggle(self):
         case_ready = bool(self.case["results"].get("aerospike_type")) and self.sizing_var.get()
         self.thruster_nozzle_check.configure(state='normal' if case_ready else 'disabled')
@@ -148,23 +143,25 @@ class Interface:
     def on_linear_toggle(self):
         if self.linear_var.get() and self.sizing_var.get():
             self.toroidal_var.set(False)
-            self._set_toroidal_fields_state('disabled')
+            self.toroidal_massflow_radio.configure(state='disabled')
+            self.toroidal_radius_radio.configure(state='disabled')
             self.toroidal_choice.set("massflow")
+            self.on_toroidal_choice_change()
         linear_on = self.linear_var.get() and self.sizing_var.get()
         state = 'normal' if linear_on else 'disabled'
-        for key in ("linear_massflow", "linear_length", "linear_width"):
+        for key in _LINEAR_KEYS:
             getattr(self, f"{key}_chk").configure(state=state)
-        self.on_sizing_field_toggle(None, group=("linear_massflow", "linear_length", "linear_width"), max_checked=2)
+        self.on_sizing_field_toggle()
         self.toroidal_check.configure(state='disabled' if linear_on else ('normal' if self.sizing_var.get() else 'disabled'))
 
 
     def on_toroidal_toggle(self):
         if self.toroidal_var.get() and self.sizing_var.get():
             self.linear_var.set(False)
-            self._set_linear_fields_state('disabled')
-            self.linear_massflow_var.set(False)
-            self.linear_length_var.set(False)
-            self.linear_width_var.set(False)
+            for key in _LINEAR_KEYS:
+                getattr(self, f"{key}_chk").configure(state='disabled')
+                getattr(self, f"{key}_var").set(False)
+            self.on_sizing_field_toggle()
         toroidal_on = self.toroidal_var.get() and self.sizing_var.get()
         state = 'normal' if toroidal_on else 'disabled'
         self.toroidal_massflow_radio.configure(state=state)
@@ -203,22 +200,17 @@ class Interface:
             self.input_eps.configure(state='disabled')
 
 
-    def on_sizing_field_toggle(self, changed_key, group=None, max_checked=None):
-        if group is None:
-            if changed_key and changed_key.startswith("linear_"):
-                group, max_checked = ("linear_massflow", "linear_length", "linear_width"), 2
-            else:
-                return
-        vars_ = {key: getattr(self, f"{key}_var") for key in group}
-        checked = [key for key in group if vars_[key].get()]
-        if len(checked) > max_checked and changed_key is not None:
+    def on_sizing_field_toggle(self, changed_key=None):
+        vars_ = {key: getattr(self, f"{key}_var") for key in _LINEAR_KEYS}
+        checked = [key for key in _LINEAR_KEYS if vars_[key].get()]
+        if len(checked) > 2 and changed_key is not None:
             for key in list(checked):
-                if key != changed_key and len(checked) > max_checked:
+                if key != changed_key and len(checked) > 2:
                     vars_[key].set(False)
                     checked.remove(key)
 
-        parent_on = self._group_parent_on(group)
-        for key in group:
+        parent_on = self.linear_var.get() and self.sizing_var.get()
+        for key in _LINEAR_KEYS:
             entry, unit = getattr(self, f"{key}_entry"), getattr(self, f"{key}_unit")
             if parent_on and vars_[key].get():
                 entry.configure(state='normal')
@@ -230,40 +222,12 @@ class Interface:
 
         if parent_on:
             n_checked = sum(var.get() for var in vars_.values())
-            for key in group:
+            for key in _LINEAR_KEYS:
                 getattr(self, f"{key}_chk").configure(
-                    state='normal' if vars_[key].get() or n_checked < max_checked else 'disabled'
+                    state='normal' if vars_[key].get() or n_checked < 2 else 'disabled'
                 )
-
-
-    def _group_parent_on(self, group):
-        return self.linear_var.get() and self.sizing_var.get() if group[0].startswith("linear_") else self.toroidal_var.get() and self.sizing_var.get()
-
-
-    def _set_linear_fields_state(self, state):
-        for key in ("linear_massflow", "linear_length", "linear_width"):
-            getattr(self, f"{key}_chk").configure(state=state)
-            getattr(self, f"{key}_entry").configure(state='disabled')
-            getattr(self, f"{key}_unit").configure(state='disabled')
-
-
-    def _set_toroidal_fields_state(self, state):
-        self.toroidal_massflow_radio.configure(state=state)
-        self.toroidal_radius_radio.configure(state=state)
-        self.toroidal_massflow_entry.configure(state='disabled')
-        self.toroidal_massflow_unit.configure(state='disabled')
-        self.toroidal_radius_entry.configure(state='disabled')
-        self.toroidal_radius_unit.configure(state='disabled')
 
 
     def _get_field_value(self, key):
         entry, var, unit = getattr(self, f"{key}_entry"), getattr(self, f"{key}_var"), getattr(self, f"{key}_unit")
         return (self._parse_float(entry.get()), unit.get()) if var.get() and entry.get() else (None, None)
-
-
-    def fit_results_frame(self):
-        self.results_frame.grid_propagate(True)
-
-
-    def build_interface(self):
-        build_interface(self)
